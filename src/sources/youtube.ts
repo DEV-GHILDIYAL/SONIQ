@@ -17,7 +17,7 @@ import { Platform } from 'react-native';
 import type { Innertube } from 'youtubei.js';
 
 import { TrackUnavailableError } from '@/lib/errors';
-import { buildUrl, fetchJson, HttpError } from '@/lib/fetch';
+import { buildUrl, fetchJson, fetchStatus, HttpError } from '@/lib/fetch';
 import { FileKvCache } from '@/lib/fileKvCache';
 import { downloadMedia, getCachedMedia, MediaDownloadError } from '@/lib/mediaCache';
 import { useSourceHealthStore } from '@/store/sourceHealthStore';
@@ -32,6 +32,9 @@ const SERVER_TIMEOUT_MS = 70_000;
 /** Direct URLs are reused by prefetch -> play. YouTube usually gives them ~6 h. */
 const URL_TTL_MS = 10 * 60_000;
 const URL_CACHE_MAX = 50;
+/** YouTube refuses some brand new sessions too (17-50% when measured), so try a few. */
+const MAX_SESSIONS = 6;
+const URL_CHECK_TIMEOUT_MS = 4_000;
 
 export interface YouTubeConfig {
   /** Optional SONIQ server used when on-device fails. */
@@ -69,6 +72,7 @@ function reportWorking(): void {
 
 let ytModule: YouTubeModule | null = null;
 let sessionPromise: Promise<Innertube> | null = null;
+const openSessionCache = () => new FileKvCache('youtubei-cache');
 
 async function desktopFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
   const url =
@@ -121,6 +125,13 @@ async function desktopFetch(input: RequestInfo | URL, init?: RequestInit): Promi
   return globalThis.fetch(input, init);
 }
 
+/**
+ * Native fetch stores YouTube's visitor cookies on disk and sends them back, which ties
+ * every new session to the old, possibly refused, visitor. So never use cookies here.
+ */
+const cookielessFetch: typeof fetch = (input, init) =>
+  globalThis.fetch(input, { ...init, credentials: 'omit' });
+
 function loadModule(): YouTubeModule {
   // Lazy require keeps app start fast and lets tests mock the library.
   // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -136,8 +147,8 @@ function getSession(): Promise<Innertube> {
     const yt = await Client.create({
       location: 'IN',
       retrieve_player: false,
-      cache: new FileKvCache('youtubei-cache'),
-      fetch: Platform.OS === 'web' ? desktopFetch : undefined,
+      cache: openSessionCache(),
+      fetch: Platform.OS === 'web' ? desktopFetch : cookielessFetch,
     });
     log(`session ready in ${Date.now() - started} ms`);
     return yt;
@@ -146,6 +157,14 @@ function getSession(): Promise<Innertube> {
     throw err;
   });
   return sessionPromise;
+}
+
+/** Forget a refused session, also on disk: it would stay refused after an app restart. */
+function dropSession(refused: Promise<Innertube>): void {
+  // Another song may have replaced it already; keep the new one.
+  if (sessionPromise !== refused) return;
+  openSessionCache().clear();
+  sessionPromise = null;
 }
 
 /** Duck-typed view of search result nodes (Video, CompactVideo, LockupView, ...). */
@@ -306,30 +325,45 @@ async function resolveAudio(videoId: string, useCache = true): Promise<ResolvedA
   if (running) return running;
 
   const job = (async () => {
-    const yt = await getSession();
-    const info = await yt.getBasicInfo(videoId, { client: CLIENT });
+    for (let attempt = 0; attempt < MAX_SESSIONS; attempt++) {
+      const session = getSession();
+      const yt = await session;
+      const info = await yt.getBasicInfo(videoId, { client: CLIENT });
 
-    const ps = info.playability_status;
-    if (ps && ps.status !== 'OK') {
-      const reason = `${ps.status}: ${ps.reason || 'no reason given'}`;
-      if (ps.status === 'ERROR' || ps.status === 'UNPLAYABLE') throw new VideoGoneError(reason);
-      throw new Error(`YouTube refused (${reason})`);
+      const ps = info.playability_status;
+      if (ps && ps.status !== 'OK') {
+        const reason = `${ps.status}: ${ps.reason || 'no reason given'}`;
+        if (ps.status === 'ERROR' || ps.status === 'UNPLAYABLE') throw new VideoGoneError(reason);
+        throw new Error(`YouTube refused (${reason})`);
+      }
+
+      const format = chooseFormat(info);
+      if (!format) throw new Error('no audio format in VISIONOS response');
+      const url = format.url ?? (await format.decipher(undefined));
+      if (!url) throw new Error('VISIONOS format has no URL');
+
+      const ua = (loadModule().Constants.CLIENTS as Record<string, { USER_AGENT?: string }>)[CLIENT]
+        ?.USER_AGENT;
+      const headers: Record<string, string> = ua ? { 'User-Agent': ua } : {};
+
+      // YouTube serves only the first ~1 MB to some sessions and answers 403 for the rest.
+      // Any other status (0 = check failed) is left to the player.
+      const status = await fetchStatus(url, headers, URL_CHECK_TIMEOUT_MS, 'HEAD');
+      if (status === 403) {
+        log(`${videoId}: session refused (403), starting a new one`);
+        dropSession(session);
+        continue;
+      }
+
+      return cacheUrl(videoId, {
+        url,
+        headers,
+        mimeType: format.mime_type,
+        contentLength: format.content_length,
+        expiresAt: expiryOf(url),
+      });
     }
-
-    const format = chooseFormat(info);
-    if (!format) throw new Error('no audio format in VISIONOS response');
-    const url = format.url ?? (await format.decipher(undefined));
-    if (!url) throw new Error('VISIONOS format has no URL');
-
-    const ua = (loadModule().Constants.CLIENTS as Record<string, { USER_AGENT?: string }>)[CLIENT]
-      ?.USER_AGENT;
-    return cacheUrl(videoId, {
-      url,
-      headers: ua ? { 'User-Agent': ua } : {},
-      mimeType: format.mime_type,
-      contentLength: format.content_length,
-      expiresAt: expiryOf(url),
-    });
+    throw new Error(`YouTube refused ${MAX_SESSIONS} sessions (HTTP 403)`);
   })().finally(() => resolving.delete(videoId));
 
   resolving.set(videoId, job);

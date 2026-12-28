@@ -61,16 +61,17 @@ export async function fetchJson<T>(url: string, options: FetchOptions = {}): Pro
   }
 }
 
-/** Status of a GET with the given headers (body discarded). 0 on network error / timeout. */
+/** Status of a request with the given headers (body discarded). 0 on network error / timeout. */
 export async function fetchStatus(
   url: string,
   headers: Record<string, string> = {},
   timeoutMs = DEFAULT_TIMEOUT_MS,
+  method: 'GET' | 'HEAD' = 'GET',
 ): Promise<number> {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const res = await fetch(url, { signal: controller.signal, headers });
+    const res = await fetch(url, { method, signal: controller.signal, headers });
     return res.status;
   } catch {
     return 0;

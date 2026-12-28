@@ -7,6 +7,8 @@ const mockSearch = jest.fn();
 const mockGetBasicInfo = jest.fn();
 const mockDownload = jest.fn();
 const mockCached = jest.fn();
+const mockClearSession = jest.fn();
+const mockCreate = jest.fn();
 
 jest.mock('@/lib/mediaCache', () => ({
   downloadMedia: (...args: unknown[]) => mockDownload(...args),
@@ -23,12 +25,16 @@ jest.mock('@/lib/mediaCache', () => ({
 jest.mock('@/lib/fileKvCache', () => ({
   FileKvCache: class {
     cache_dir = 'test';
+    clear = () => mockClearSession();
   },
 }));
 
 jest.mock('youtubei.js', () => ({
   Innertube: {
-    create: jest.fn(async () => ({ search: mockSearch, getBasicInfo: mockGetBasicInfo })),
+    create: async (options: unknown) => {
+      mockCreate(options);
+      return { search: mockSearch, getBasicInfo: mockGetBasicInfo };
+    },
   },
   Constants: { CLIENTS: { VISIONOS: { USER_AGENT: 'vision-ua' } } },
 }));
@@ -52,6 +58,16 @@ const info = (status = 'OK', reason = '') => ({
   }),
 });
 
+/** Statuses of the stream URL checks, in order; the last one repeats. */
+function mockUrlStatus(...statuses: number[]) {
+  const fn = jest.fn(async () => {
+    const status = statuses.length > 1 ? statuses.shift() : statuses[0];
+    return { ok: status === 200, status } as Response;
+  });
+  globalThis.fetch = fn as unknown as typeof fetch;
+  return fn;
+}
+
 /** Route-based fetch mock for the server fallback. */
 function mockServer(routes: Record<string, [number, unknown]>) {
   const fn = jest.fn(async (input: string | URL | Request) => {
@@ -70,6 +86,9 @@ beforeEach(() => {
   mockGetBasicInfo.mockReset();
   mockDownload.mockReset().mockResolvedValue('file:///cache/youtube/abcdefghijk.m4a');
   mockCached.mockReset().mockReturnValue(null);
+  mockCreate.mockClear();
+  mockClearSession.mockClear();
+  mockUrlStatus(200);
   useSourceHealthStore.setState({ bySource: {} });
   jest.spyOn(console, 'warn').mockImplementation(() => {});
 });
@@ -204,6 +223,60 @@ describe('youtube source (on-device, VISIONOS)', () => {
     });
     expect(mockGetBasicInfo).toHaveBeenCalledTimes(1);
     expect(mockDownload).toHaveBeenCalledTimes(1);
+  });
+
+  it('replaces a refused session, also on disk, before playing', async () => {
+    mockGetBasicInfo.mockResolvedValue(info());
+    const check = mockUrlStatus(403, 200);
+    await expect(source.getPlaybackSource!(track)).resolves.toMatchObject({
+      uri: 'https://rr1.googlevideo.com/videoplayback?c=VISIONOS',
+    });
+    expect(check).toHaveBeenCalledWith(
+      'https://rr1.googlevideo.com/videoplayback?c=VISIONOS',
+      expect.objectContaining({ method: 'HEAD', headers: { 'User-Agent': 'vision-ua' } }),
+    );
+    expect(mockCreate).toHaveBeenCalledTimes(2);
+    expect(mockClearSession).toHaveBeenCalledTimes(1);
+  });
+
+  it('replaces a refused session only once when two songs hit it together', async () => {
+    mockGetBasicInfo.mockResolvedValue(info());
+    mockUrlStatus(403, 403, 200);
+    await Promise.all([
+      source.getPlaybackSource!(track),
+      source.getPlaybackSource!({ ...track, id: 'youtube:bbbbbbbbbbb' }),
+    ]);
+    expect(mockCreate).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps the session when the URL check itself fails', async () => {
+    mockGetBasicInfo.mockResolvedValue(info());
+    globalThis.fetch = jest.fn().mockRejectedValue(new Error('offline')) as typeof fetch;
+    await expect(source.getPlaybackSource!(track)).resolves.toBeDefined();
+    expect(mockCreate).toHaveBeenCalledTimes(1);
+  });
+
+  it('never sends stored cookies, they carry the refused visitor', async () => {
+    mockGetBasicInfo.mockResolvedValue(info());
+    await source.getPlaybackSource!(track);
+    const { fetch: sessionFetch } = mockCreate.mock.calls[0][0] as { fetch: typeof fetch };
+    const net = mockUrlStatus(200);
+    await sessionFetch('https://www.youtube.com/sw.js_data', { credentials: 'include' });
+    expect(net).toHaveBeenCalledWith('https://www.youtube.com/sw.js_data', {
+      credentials: 'omit',
+    });
+  });
+
+  it('gives up after six refused sessions and the self-test says so', async () => {
+    mockGetBasicInfo.mockResolvedValue(info());
+    mockUrlStatus(403);
+    await expect(source.getPlaybackSource!(track)).rejects.toThrow('403');
+    expect(mockCreate).toHaveBeenCalledTimes(6);
+
+    mockSearch.mockResolvedValue({
+      videos: [{ video_id: 'abcdefghijk', title: 'Safal', duration: { seconds: 174 } }],
+    });
+    await expect(source.checkHealth!()).resolves.toMatchObject({ ok: false });
   });
 
   it('marks removed videos unavailable', async () => {
