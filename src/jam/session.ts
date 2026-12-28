@@ -71,6 +71,13 @@ export const REJOIN_WINDOW_MS = 30 * 60_000;
 const memberId = `m${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
 
 let room: Room | null = null;
+/** The last room closing. Supabase reuses a channel per code, so wait before opening another. */
+let leaving: Promise<void> = Promise.resolve();
+/** Goes up on every start / join / leave, so an older start or join knows to stop. */
+let attempt = 0;
+const assertCurrent = (mine: number) => {
+  if (mine !== attempt) throw new Error('This Jam was left before it connected.');
+};
 let cleanups: (() => void)[] = [];
 let offsetMs = 0;
 
@@ -249,7 +256,10 @@ export async function startJam(
   code?: string,
   guestMode: GuestMode = 'add',
 ): Promise<string> {
-  await leaveJam(undefined, false, false);
+  const left = leaveJam(undefined, false, false);
+  const mine = attempt;
+  await left;
+  assertCurrent(mine);
   kicked.clear();
   addedBy = {};
   const roomCode =
@@ -268,6 +278,7 @@ export async function startJam(
     upNextBy: {},
   });
   const r = openRoom(roomCode, memberId);
+  room = r;
 
   r.on('ping', (p) => r.send('pong', { id: p.id, sentAt: p.sentAt, hostTime: Date.now() }));
   r.on('hello', () => broadcastState());
@@ -275,6 +286,7 @@ export async function startJam(
   // Older builds send queue-add.
   r.on('queue-add', (p) => handleGuestRequest({ ...p, kind: 'add' }));
   const hostMembers = memberList();
+  cleanups = [hostMembers.cancel];
   r.onMembers((members) => {
     // Someone the host removed came back: remove them again and don't list them.
     const back = members.filter((m) => m.role !== 'host' && m.uid && kicked.has(m.uid));
@@ -289,10 +301,13 @@ export async function startJam(
   try {
     await r.join({ id: memberId, name: displayName('host'), role: 'host', uid: myUid() });
   } catch (err) {
+    assertCurrent(mine);
+    room = null;
+    leaving = r.leave().catch(() => {});
     setJam({ status: 'idle', role: null, code: null, error: (err as Error).message });
     throw err;
   }
-  room = r;
+  assertCurrent(mine);
 
   // Broadcast on anything a listener would notice.
   const unsubscribe = usePlayerStore.subscribe((s, prevState) => {
@@ -487,7 +502,10 @@ export async function joinJam(rawCode: string, rejoining = false): Promise<void>
     setJam({ error: `Jam codes have ${CODE_LENGTH} letters/numbers.` });
     throw new Error('invalid code');
   }
-  await leaveJam(undefined, false, false);
+  const left = leaveJam(undefined, false, false);
+  const mine = attempt;
+  await left;
+  assertCurrent(mine);
   setJam({
     status: 'connecting',
     role: 'guest',
@@ -502,6 +520,7 @@ export async function joinJam(rawCode: string, rejoining = false): Promise<void>
     upNextBy: {},
   });
   const r = openRoom(code, memberId);
+  room = r;
 
   const pongs: PingSample[] = [];
   let gotState = false;
@@ -509,11 +528,13 @@ export async function joinJam(rawCode: string, rejoining = false): Promise<void>
   let hostListed = true;
   let connected = true;
   const guestMembers = memberList();
+  cleanups = [guestMembers.cancel];
   r.on('pong', (p) => {
     if (p.id !== memberId) return;
     pongs.push({ sentAt: Number(p.sentAt), hostTime: Number(p.hostTime), receivedAt: Date.now() });
   });
   r.on('state', (p) => {
+    if (mine !== attempt) return;
     gotState = true;
     lastHostSeen = Date.now();
     if (jam().status === 'connecting') {
@@ -522,9 +543,12 @@ export async function joinJam(rawCode: string, rejoining = false): Promise<void>
     }
     enqueueState(p as unknown as JamState);
   });
-  r.on('end', () => void leaveJam('The host ended the Jam.'));
+  r.on('end', () => {
+    if (mine === attempt) void leaveJam('The host ended the Jam.');
+  });
   r.on('kick', (p) => {
-    if (p.id === memberId) void leaveJam('The host removed you from this Jam.', true);
+    if (p.id === memberId && mine === attempt)
+      void leaveJam('The host removed you from this Jam.', true);
   });
   r.onMembers((members: RoomMember[]) => {
     guestMembers.show(members);
@@ -544,16 +568,20 @@ export async function joinJam(rawCode: string, rejoining = false): Promise<void>
   try {
     await r.join({ id: memberId, name: displayName('guest'), role: 'guest', uid: myUid() });
   } catch (err) {
+    assertCurrent(mine);
+    room = null;
+    leaving = r.leave().catch(() => {});
     setJam({ status: 'idle', role: null, code: null, error: (err as Error).message });
     throw err;
   }
-  room = r;
+  assertCurrent(mine);
   setRemoteHandler(guestAction);
 
   // Clock sync: a few pings, keep the cleanest sample.
   for (let i = 0; i < PING_COUNT; i++) {
     r.send('ping', { id: memberId, sentAt: Date.now() });
     await sleep(PING_GAP_MS);
+    assertCurrent(mine);
   }
   offsetMs = clockOffset(pongs);
   r.send('hello', { id: memberId });
@@ -608,6 +636,7 @@ export const isJamGuest = (): boolean => jam().role === 'guest' && jam().status 
  * the "Rejoin" memory (used internally when switching Jams).
  */
 export async function leaveJam(reason?: string, asError = false, forget = true): Promise<void> {
+  attempt++;
   const r = room;
   const wasGuest = jam().role === 'guest' && jam().status !== 'idle';
   room = null;
@@ -620,8 +649,9 @@ export async function leaveJam(reason?: string, asError = false, forget = true):
   const endedCode = jam().role === 'host' ? jam().code : null;
   if (r) {
     if (jam().role === 'host') r.send('end', {});
-    await r.leave().catch(() => {});
+    leaving = r.leave().catch(() => {});
   }
+  await leaving;
   // (Guarded: test mocks of the engine may not provide stop.)
   if (wasGuest && typeof stop === 'function') stop();
   setJam({

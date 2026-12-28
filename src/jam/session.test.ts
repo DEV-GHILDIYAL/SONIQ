@@ -13,6 +13,8 @@ interface FakeMember {
   membersHandler?: (m: RoomMember[]) => void;
 }
 const mockRooms = new Map<string, FakeMember[]>();
+/** How long the fake room takes to connect. */
+let mockJoinMs = 0;
 const mockSent: { code: string; event: string; payload: RoomPayload }[] = [];
 
 function mockMembersOf(code: string) {
@@ -32,10 +34,13 @@ jest.mock('@/lib/realtime', () => ({
   realtimeConfigured: () => true,
   openRoom: (code: string, id: string) => {
     const member: FakeMember = { id, handlers: {} };
+    let left = false;
     return {
       on: (event: string, h: Handler) => (member.handlers[event] ??= []).push(h),
       onMembers: (h: (m: RoomMember[]) => void) => (member.membersHandler = h),
       join: async (me: RoomMember) => {
+        if (mockJoinMs) await new Promise((r) => setTimeout(r, mockJoinMs));
+        if (left) throw new Error('timeout');
         member.me = me;
         mockRooms.set(code, [...(mockRooms.get(code) ?? []), member]);
         mockNotify(code);
@@ -45,6 +50,7 @@ jest.mock('@/lib/realtime', () => ({
         mockDeliver(code, id, event, payload);
       },
       leave: async () => {
+        left = true;
         mockRooms.set(code, (mockRooms.get(code) ?? []).filter((m) => m !== member));
         mockNotify(code);
       },
@@ -108,6 +114,7 @@ beforeEach(async () => {
   await leaveJam();
   mockRooms.clear();
   mockSent.length = 0;
+  mockJoinMs = 0;
   Object.values(mockEngine).forEach((f) => f.mockClear());
   usePlayerStore.setState({ ...initialPlayerState });
   useJamStore.setState({ status: 'idle', role: null, code: null, members: [], notice: null, error: null, myName: 'Dev' });
@@ -154,6 +161,58 @@ describe('jam host', () => {
     await leaveJam();
     expect(ended).toHaveBeenCalled();
     expect(useJamStore.getState().status).toBe('idle');
+  });
+});
+
+describe('switching Jams while one is still connecting', () => {
+  afterEach(() => jest.useRealTimers());
+
+  it.each([
+    ['while the room connects', 1_000],
+    ['while clocks sync', 0],
+  ])('keeps the new Jam when an unanswered join is replaced %s', async (_when, joinMs) => {
+    jest.useFakeTimers();
+    mockJoinMs = joinMs;
+    const old = joinJam('ABCDEF').catch(() => 'stopped');
+    await jest.advanceTimersByTimeAsync(300);
+    const starting = startJam();
+    await jest.advanceTimersByTimeAsync(20_000);
+
+    expect(await old).toBe('stopped');
+    expect(useJamStore.getState()).toMatchObject({
+      status: 'active',
+      role: 'host',
+      code: await starting,
+      error: null,
+    });
+    expect(mockMembersOf('ABCDEF')).toEqual([]);
+  });
+
+  it('shows no late error after leaving during the join', async () => {
+    jest.useFakeTimers();
+    mockJoinMs = 1_000;
+    const old = joinJam('ABCDEF').catch(() => 'stopped');
+    await jest.advanceTimersByTimeAsync(300);
+    await leaveJam();
+    await jest.advanceTimersByTimeAsync(20_000);
+    expect(await old).toBe('stopped');
+    expect(useJamStore.getState()).toMatchObject({ status: 'idle', error: null });
+  });
+
+  it('joins once when Join is tapped twice', async () => {
+    jest.useFakeTimers();
+    mockJoinMs = 100;
+    const host = remote('ABCDEF', 'host', 'Dev');
+    host.on('hello', () =>
+      host.send('state', { track: null, positionSec: 0, playing: false, sentAt: Date.now(), upNext: [] }),
+    );
+    const first = joinJam('ABCDEF').catch(() => 'stopped');
+    const second = joinJam('ABCDEF');
+    await jest.advanceTimersByTimeAsync(2_000);
+    await second;
+    expect(await first).toBe('stopped');
+    expect(useJamStore.getState()).toMatchObject({ status: 'active', role: 'guest' });
+    expect(mockMembersOf('ABCDEF')).toHaveLength(2);
   });
 });
 

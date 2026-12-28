@@ -189,7 +189,8 @@ export function openRoom(code: string, memberId: string): Room {
       if (retryTimer) clearTimeout(retryTimer);
       retryTimer = null;
       try {
-        await channel.untrack();
+        // Before the join finishes there is no presence yet, and untrack would wait 10 s.
+        if (joined) await channel.untrack();
       } catch {
         // already gone
       }
