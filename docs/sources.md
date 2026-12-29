@@ -35,6 +35,7 @@ export interface MusicSource {
   getAlbum?(albumId: string): Promise<TrackCollection>;
   getArtist?(artistId: string): Promise<TrackCollection>;
   getCaptions?(track: Track): Promise<LyricLine[]>; // optional: spoken words + time, sirf lyrics ki timing naapne ke liye
+  getPlainLyrics?(track: Track): Promise<string>; // optional: bina time wali lyrics, na hon to ''
 }
 
 export interface PlaybackSource {

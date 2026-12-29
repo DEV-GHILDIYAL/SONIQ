@@ -89,6 +89,8 @@ export interface MusicSource {
   getArtist?(artistId: string): Promise<TrackCollection>;
   /** Optional: words of the recording with their times, to time lyrics. Empty when it has none. */
   getCaptions?(track: Track): Promise<LyricLine[]>;
+  /** Optional: lyrics without times. Empty when it has none. */
+  getPlainLyrics?(track: Track): Promise<string>;
   /** Optional: self-test used by Settings. Never throws. */
   checkHealth?(): Promise<SourceHealth>;
   /** Optional: warm up a track before it plays (e.g. download it). Never throws. */

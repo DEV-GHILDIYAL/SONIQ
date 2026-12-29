@@ -405,6 +405,19 @@ async function loadCaptions(videoId: string): Promise<LyricLine[]> {
   }
 }
 
+/** Lyrics text YouTube Music shows for this exact video. */
+async function loadPlainLyrics(videoId: string): Promise<string> {
+  const yt = await getSession();
+  try {
+    return (await yt.music.getLyrics(videoId))?.description.toString().trim() ?? '';
+  } catch (err) {
+    // The library throws for a song without lyrics too: no lyrics tab, or a message for the id.
+    const e = err as Error & { info?: unknown };
+    if (e.message === 'Could not find target tab.' || e.info === videoId) return '';
+    throw err;
+  }
+}
+
 /** Download one video with the resolved URL. Returns a file:// URI. */
 async function downloadOnDevice(videoId: string): Promise<string> {
   const started = Date.now();
@@ -621,6 +634,8 @@ export function createYouTubeSource(config: YouTubeConfig = {}): MusicSource {
     },
 
     getCaptions: (track) => loadCaptions(videoId(track)),
+
+    getPlainLyrics: (track) => loadPlainLyrics(videoId(track)),
 
     async checkHealth() {
       const steps: string[] = [`Server fallback: ${server ? 'configured' : 'not set'}`];

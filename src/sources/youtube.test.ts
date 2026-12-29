@@ -5,6 +5,7 @@ import { __resetYouTubeForTests, createYouTubeSource } from './youtube';
 
 const mockSearch = jest.fn();
 const mockGetBasicInfo = jest.fn();
+const mockGetLyrics = jest.fn();
 const mockDownload = jest.fn();
 const mockCached = jest.fn();
 const mockClearSession = jest.fn();
@@ -33,7 +34,11 @@ jest.mock('youtubei.js', () => ({
   Innertube: {
     create: async (options: unknown) => {
       mockCreate(options);
-      return { search: mockSearch, getBasicInfo: mockGetBasicInfo };
+      return {
+        search: mockSearch,
+        getBasicInfo: mockGetBasicInfo,
+        music: { getLyrics: mockGetLyrics },
+      };
     },
   },
   Constants: { CLIENTS: { VISIONOS: { USER_AGENT: 'vision-ua' } } },
@@ -116,6 +121,19 @@ describe('youtube source (on-device, VISIONOS)', () => {
     await expect(source.getCaptions?.(track)).rejects.toThrow('429');
     await expect(source.getCaptions?.(track)).rejects.toThrow('paused');
     expect(refused).toHaveBeenCalledTimes(1);
+  });
+
+  it('tells a song without lyrics from a failed lookup', async () => {
+    mockGetLyrics.mockResolvedValueOnce({ description: { toString: () => 'Hola\n' } });
+    expect(await source.getPlainLyrics?.(track)).toBe('Hola');
+    mockGetLyrics.mockRejectedValueOnce(new Error('Could not find target tab.'));
+    expect(await source.getPlainLyrics?.(track)).toBe('');
+    mockGetLyrics.mockRejectedValueOnce(
+      Object.assign(new Error('Lyrics not available'), { info: 'abcdefghijk' }),
+    );
+    expect(await source.getPlainLyrics?.(track)).toBe('');
+    mockGetLyrics.mockRejectedValueOnce(new Error('Network request failed'));
+    await expect(source.getPlainLyrics?.(track)).rejects.toThrow('Network');
   });
 
   it('searches on-device and drops items without duration', async () => {

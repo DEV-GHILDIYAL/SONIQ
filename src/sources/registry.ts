@@ -69,6 +69,8 @@ export interface Registry {
   prefetch(track: Track): Promise<void>;
   /** Timed words of the recording; empty for sources without captions. */
   getCaptions(track: Track): Promise<LyricLine[]>;
+  /** Lyrics text the source has itself; empty when it has none. */
+  getPlainLyrics(track: Track): Promise<string>;
   /** Album / artist pages. `key` = "<source>:<id>" (see albumKey / artistKey). */
   getAlbum(key: string): Promise<TrackCollection>;
   getArtist(key: string): Promise<TrackCollection>;
@@ -242,6 +244,10 @@ export function createRegistry(adapters: readonly MusicSource[]): Registry {
       return (await byId.get(track.source)?.getCaptions?.(track)) ?? [];
     },
 
+    async getPlainLyrics(track) {
+      return (await byId.get(track.source)?.getPlainLyrics?.(track)) ?? '';
+    },
+
     async getAlbum(key) {
       const [id, albumId] = splitKey(key);
       const source = byId.get(id);
@@ -283,5 +289,6 @@ export const getStreamUrl = registry.getStreamUrl;
 export const getPlaybackSource = registry.getPlaybackSource;
 export const prefetch = registry.prefetch;
 export const getCaptions = registry.getCaptions;
+export const getPlainLyrics = registry.getPlainLyrics;
 export const getAlbum = registry.getAlbum;
 export const getArtist = registry.getArtist;

@@ -1,5 +1,13 @@
 import { useEffect, useRef, useState, type ComponentRef } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import {
+  ActivityIndicator,
+  Linking,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
 import { friendlyError } from '@/lib/errors';
 import { loadLyrics, measureLyricsOffset, saveLyricsOffset, type SongLyrics } from '@/lib/lyrics';
 import { activeLineIndex, type LyricLine } from '@/lib/lyricsMatch';
@@ -41,7 +49,7 @@ function SongLyricsView({ track, durationSec }: { track: Track; durationSec: num
   useEffect(() => {
     if (durationSec <= 0) return;
     const abort = new AbortController();
-    loadLyrics(id, { title, artist, durationSec }, abort.signal)
+    loadLyrics({ ...track, durationSec }, abort.signal)
       .then((d) => {
         if (abort.signal.aborted) return;
         setData(d);
@@ -94,14 +102,25 @@ function SongLyricsView({ track, durationSec }: { track: Track; durationSec: num
     );
   }
   return (
-    <SyncedLyrics
-      lines={data.lyrics.synced}
-      offsetSec={data.offsetSec}
-      onOffset={(offsetSec) => {
-        setData({ ...data, offsetSec });
-        void saveLyricsOffset(id, offsetSec);
-      }}
-    />
+    <>
+      <SyncedLyrics
+        lines={data.lyrics.synced}
+        offsetSec={data.offsetSec}
+        onOffset={(offsetSec) => {
+          setData({ ...data, offsetSec });
+          void saveLyricsOffset(id, offsetSec);
+        }}
+      />
+      {data.fromLastwave && (
+        <Text
+          accessibilityRole="link"
+          onPress={() => void Linking.openURL('https://clashgram.org')}
+          style={[type.caption, styles.credit, { color: colors.textMuted }]}
+        >
+          Lyrics by Lastwave Lyrics (clashgram.org)
+        </Text>
+      )}
+    </>
   );
 }
 
@@ -200,5 +219,6 @@ const styles = StyleSheet.create({
   line: { paddingVertical: spacing.sm, paddingHorizontal: spacing.md },
   plain: { padding: spacing.md },
   plainText: { lineHeight: 26 },
+  credit: { textAlign: 'center', paddingBottom: spacing.sm },
   offset: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center' },
 });

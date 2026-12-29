@@ -16,6 +16,7 @@ Last updated: 2026-12-29
 - [x] Groq AI Music Recommendation Engine: integrated Llama-3.3-70b-versatile for vibe/taste analysis, smart next-song autoplay decisions, and Settings config.
 - [x] Lyrics (v1.12.0): synced lyrics from LRCLIB in the player and the desktop panel, tap to seek, timing fix per song. Spec: docs/features/lyrics.md, ADR-015.
 - [x] Lyrics timing (v1.12.1): a video that starts later than the album version is measured from YouTube captions and corrected once per song (ADR-016). Hola Amigo: +4.1 s.
+- [x] More lyrics (v1.13.0): Lastwave Lyrics and YouTube Music are tried when LRCLIB has nothing (ADR-017). All three checked in the Android app.
 - [x] Lyrics checked on the Android emulator with a real Hindi song; the desktop Lyrics tab still needs a look in the real app.
 - [x] Jam fix (v1.12.0): an unfinished join no longer ends the next Jam.
 - [x] YouTube fix (v1.11.2): sessions refused with 403 are replaced automatically.

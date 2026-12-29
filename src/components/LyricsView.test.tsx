@@ -55,6 +55,17 @@ it('moves the lyrics once the timing is measured', async () => {
   expect(screen.getByText(/\+4\.0 s/)).toBeOnTheScreen();
 });
 
+it('credits Lastwave only for its own lyrics', async () => {
+  mockLoad.mockResolvedValue({ ...synced, fromLastwave: true });
+  const view = await render(<LyricsView />);
+  expect(screen.getByRole('link', { name: /Lastwave/ })).toBeOnTheScreen();
+  await view.unmount();
+  mockLoad.mockResolvedValue(synced);
+  await render(<LyricsView />);
+  expect(line('Line one')).toBeOnTheScreen();
+  expect(screen.queryByRole('link')).toBeNull();
+});
+
 it('says when nothing was found, and retries after an error', async () => {
   mockLoad.mockRejectedValueOnce(new Error('Network error')).mockResolvedValue(entry(null));
   await render(<LyricsView />);
