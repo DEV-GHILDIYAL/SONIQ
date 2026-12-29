@@ -41,6 +41,17 @@ jest.mock('youtubei.js', () => ({
       };
     },
   },
+  YTNodes: {
+    Video: class {
+      video_id: string;
+      title: string;
+      duration = { seconds: 100 };
+      constructor(raw: { videoId: string; title: string }) {
+        this.video_id = raw.videoId;
+        this.title = raw.title;
+      }
+    },
+  },
   Constants: { CLIENTS: { VISIONOS: { USER_AGENT: 'vision-ua' } } },
 }));
 
@@ -151,6 +162,42 @@ describe('youtube source (on-device, VISIONOS)', () => {
     const tracks = await source.search('safal', 10);
     expect(tracks).toHaveLength(1);
     expect(tracks[0]).toMatchObject({ id: 'youtube:abcdefghijk', artist: 'Emiway Bantai' });
+  });
+
+  it('hands over each song while the search answer is still arriving', async () => {
+    const pieces = [
+      '{"items":[{"videoRenderer":{"videoId":"one","title":"One"}},{"videoRen',
+      'derer":{"videoId":"two","title":"Two"}}',
+      ']}',
+    ].map((text) => new TextEncoder().encode(text));
+    const net = jest.fn(async (..._args: unknown[]) => ({
+      ok: true,
+      status: 200,
+      headers: {},
+      body: {
+        getReader: () => ({
+          read: async () => ({ done: pieces.length === 0, value: pieces.shift() }),
+        }),
+      },
+    }));
+    globalThis.fetch = net as unknown as typeof fetch;
+    let whole: unknown;
+    mockSearch.mockImplementation(async (query: string) => {
+      const options = mockCreate.mock.calls.at(-1)?.[0] as { fetch: typeof fetch };
+      const res = await options.fetch('https://www.youtube.com/youtubei/v1/search?alt=json', {
+        body: JSON.stringify({ query }),
+      });
+      whole = await res.json();
+      return { videos: [] };
+    });
+    const { signal } = new AbortController();
+    const seen: string[] = [];
+    await source.search('hola', 10, signal, (tracks) => {
+      seen.push(tracks.map((t) => t.title).join());
+    });
+    expect(seen).toEqual(['One', 'One,Two']);
+    expect(whole).toMatchObject({ items: [{}, {}] });
+    expect(net.mock.calls[0]?.[1]).toMatchObject({ credentials: 'omit', signal });
   });
 
   it('maps lockup results with content_id and metadata title', async () => {

@@ -17,6 +17,11 @@ Last updated: 2026-12-29
 - [x] Lyrics (v1.12.0): synced lyrics from LRCLIB in the player and the desktop panel, tap to seek, timing fix per song. Spec: docs/features/lyrics.md, ADR-015.
 - [x] Lyrics timing (v1.12.1): a video that starts later than the album version is measured from YouTube captions and corrected once per song (ADR-016). Hola Amigo: +4.1 s.
 - [x] More lyrics (v1.13.0): Lastwave Lyrics and YouTube Music are tried when LRCLIB has nothing (ADR-017). All three checked in the Android app.
+- [x] Search one by one (v1.14.0): YouTube songs appear while the answer is still downloading, so the first song can be played early on slow internet. Spec: docs/features/search-one-by-one.md, ADR-018.
+- [x] Search order on screen: songs on the phone, then YouTube, then Archive/FMA, which wait for YouTube so rows do not move.
+- [x] Search fixes (v1.14.0): an old search really stops downloading, and a cancelled search is no longer reused (it could show an error).
+- [x] Checked on the Android emulator on a slow network.
+- [ ] Search one by one is Android only; the Windows app gets the new order but was not opened to check it.
 - [x] Lyrics checked on the Android emulator with a real Hindi song; the desktop Lyrics tab still needs a look in the real app.
 - [x] Jam fix (v1.12.0): an unfinished join no longer ends the next Jam.
 - [x] YouTube fix (v1.11.2): sessions refused with 403 are replaced automatically.

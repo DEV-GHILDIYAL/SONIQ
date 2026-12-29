@@ -40,7 +40,7 @@ describe('createRegistry', () => {
     );
     await createRegistry([a, b]).searchAll('x', ['archive']);
     expect(a.search).not.toHaveBeenCalled();
-    expect(b.search).toHaveBeenCalledWith('x', 20, undefined);
+    expect(b.search).toHaveBeenCalledWith('x', 20, undefined, expect.any(Function));
   });
 
   it('returns [] for a blank query without calling sources', async () => {
@@ -109,6 +109,68 @@ describe('createRegistry', () => {
     controller.abort();
     await expect(done).rejects.toThrow('Search aborted');
     expect(batches).toEqual([]);
+  });
+
+  it('shows YouTube songs as they arrive and the other sources below them', async () => {
+    const yt = (n: number) => makeTrack(n, { id: `youtube:${n}`, source: 'youtube' });
+    const answer = deferred<Track[]>();
+    let partial!: (tracks: Track[]) => void;
+    const youtube = source('youtube', (_q, _limit, _signal, onPartial) => {
+      partial = onPartial!;
+      return answer.promise;
+    });
+    const archive = source('archive', async () => [
+      makeTrack(9, { id: 'archive:9', source: 'archive' }),
+    ]);
+    const batches: string[][] = [];
+    const reg = createRegistry([archive, youtube]);
+    const done = reg.searchAllWithBatches('x', undefined, 20, (b) => {
+      batches.push(b.tracks.map((t) => t.id));
+    });
+    await Promise.resolve();
+    partial([yt(1)]);
+    partial([yt(1), yt(2)]);
+    expect(batches).toEqual([['youtube:1'], ['youtube:2']]);
+    answer.resolve([yt(1), yt(2), yt(3)]);
+    await done;
+    expect(batches[2]).toEqual(['youtube:3', 'archive:9']);
+  });
+
+  it('keeps the songs that arrived before the network broke, but does not save them', async () => {
+    const youtube = source('youtube', async (_q, _limit, _signal, onPartial) => {
+      onPartial?.([makeTrack(1, { id: 'youtube:1', source: 'youtube' })]);
+      throw new Error('network down');
+    });
+    const local = source('local', async () => []);
+    const tracks = await createRegistry([local, youtube]).searchAll('x');
+    expect(tracks.map((t) => t.id)).toEqual(['youtube:1']);
+    expect(useSearchCacheStore.getState().items).toEqual({});
+  });
+
+  it('keeps a full saved list until the new answer is complete', async () => {
+    const key = searchCacheKey('x', ['youtube']);
+    useSearchCacheStore.getState().save(key, [makeTrack(1), makeTrack(2)]);
+    const youtube = source('youtube', async (_q, _limit, _signal, onPartial) => {
+      onPartial?.([makeTrack(3)]);
+      return [makeTrack(3), makeTrack(4)];
+    });
+    const sizes: string[] = [];
+    await createRegistry([youtube]).searchAllWithBatches('x', undefined, 20, (b) => {
+      sizes.push(b.tracks.map((t) => t.id).join());
+    });
+    expect(sizes).toEqual(['jamendo:1,jamendo:2', 'jamendo:3,jamendo:4']);
+  });
+
+  it('starts again instead of joining a cancelled search', async () => {
+    const stuck = deferred<Track[]>();
+    const search = jest.fn(async () => [makeTrack(1)]).mockReturnValueOnce(stuck.promise);
+    const reg = createRegistry([source('jamendo', search)]);
+    const controller = new AbortController();
+    const old = reg.searchAllWithBatches('x', undefined, 20, () => {}, controller.signal);
+    controller.abort();
+    expect(await reg.searchAll('x')).toHaveLength(1);
+    stuck.resolve([]);
+    await expect(old).rejects.toThrow('Search aborted');
   });
 
   it('shares an in-flight search and saves complete answers', async () => {

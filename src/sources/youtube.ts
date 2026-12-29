@@ -17,10 +17,11 @@ import { Platform } from 'react-native';
 import type { Innertube } from 'youtubei.js';
 
 import { TrackUnavailableError } from '@/lib/errors';
-import { buildUrl, fetchJson, fetchStatus, HttpError } from '@/lib/fetch';
+import { buildUrl, fetchJson, fetchStatus, HttpError, readAsItArrives } from '@/lib/fetch';
 import { FileKvCache } from '@/lib/fileKvCache';
 import type { LyricLine } from '@/lib/lyricsMatch';
 import { downloadMedia, getCachedMedia, MediaDownloadError } from '@/lib/mediaCache';
+import { createObjectReader } from '@/lib/partialJson';
 import { useSourceHealthStore } from '@/store/sourceHealthStore';
 import type { MusicSource, PlaybackSource, SourceHealth, Track } from './types';
 
@@ -132,8 +133,55 @@ async function desktopFetch(input: RequestInfo | URL, init?: RequestInit): Promi
  * Native fetch stores YouTube's visitor cookies on disk and sends them back, which ties
  * every new session to the old, possibly refused, visitor. So never use cookies here.
  */
-const cookielessFetch: typeof fetch = (input, init) =>
-  globalThis.fetch(input, { ...init, credentials: 'omit' });
+const cookielessFetch: typeof fetch = async (input, init) => {
+  const watch = takeSearchWatch(input, init?.body);
+  const res = await globalThis.fetch(input, {
+    ...init,
+    credentials: 'omit',
+    ...(watch?.signal ? { signal: watch.signal } : {}),
+  });
+  return watch && res.ok ? readAsItArrives(res, watch.onText) : res;
+};
+
+/** youtubei.js only returns whole answers, so a search is matched to its request here. */
+interface SearchWatch {
+  query: string;
+  signal?: AbortSignal;
+  onText: (piece: string) => void;
+}
+let searchWatches: SearchWatch[] = [];
+
+function takeSearchWatch(input: RequestInfo | URL, body: unknown): SearchWatch | undefined {
+  if (searchWatches.length === 0 || typeof body !== 'string') return undefined;
+  const url = input instanceof Request ? input.url : String(input);
+  if (!url.includes('/youtubei/v1/search')) return undefined;
+  const { query } = JSON.parse(body) as { query?: string };
+  const watch = searchWatches.find((w) => w.query === query);
+  searchWatches = searchWatches.filter((w) => w !== watch);
+  return watch;
+}
+
+/** Turns the arriving search answer into songs. Only a head start: any trouble here is ignored. */
+function partialSearchReader(limit: number, onPartial: (tracks: Track[]) => void) {
+  const read = createObjectReader('videoRenderer');
+  const tracks: Track[] = [];
+  let broken = false;
+  return (piece: string) => {
+    if (broken || tracks.length >= limit) return;
+    try {
+      const before = tracks.length;
+      for (const raw of read(piece)) {
+        const track = nodeToTrack(new (loadModule().YTNodes.Video)(raw as never));
+        if (track && tracks.length < limit && !tracks.some((t) => t.id === track.id))
+          tracks.push(track);
+      }
+      if (tracks.length > before) onPartial([...tracks]);
+    } catch (err) {
+      broken = true;
+      log(`reading search early failed: ${errText(err)}`);
+    }
+  };
+}
 
 function loadModule(): YouTubeModule {
   // Lazy require keeps app start fast and lets tests mock the library.
@@ -243,9 +291,23 @@ interface DeviceSearchResult {
   nodeTypes: Record<string, number>;
 }
 
-async function searchOnDeviceWithStats(query: string, limit: number): Promise<DeviceSearchResult> {
+async function searchOnDeviceWithStats(
+  query: string,
+  limit: number,
+  signal?: AbortSignal,
+  onPartial?: (tracks: Track[]) => void,
+): Promise<DeviceSearchResult> {
   const yt = await getSession();
-  const res = await yt.search(query, { type: 'video' });
+  const watch: SearchWatch = {
+    query,
+    signal,
+    onText: onPartial ? partialSearchReader(limit, onPartial) : () => {},
+  };
+  // On web the whole answer arrives at once, so there is nothing to read early.
+  if (Platform.OS !== 'web') searchWatches.push(watch);
+  const res = await yt.search(query, { type: 'video' }).finally(() => {
+    searchWatches = searchWatches.filter((w) => w !== watch);
+  });
   const nodeTypes: Record<string, number> = {};
   for (const node of res.videos) {
     const type = (node as { type?: string }).type ?? 'unknown';
@@ -261,10 +323,6 @@ async function searchOnDeviceWithStats(query: string, limit: number): Promise<De
     if (tracks.length >= limit) break;
   }
   return { tracks, nodeTypes };
-}
-
-async function searchOnDevice(query: string, limit: number): Promise<Track[]> {
-  return (await searchOnDeviceWithStats(query, limit)).tracks;
 }
 
 /** Thrown when the video itself can't be played (removed, private, region-locked). */
@@ -525,10 +583,10 @@ export function createYouTubeSource(config: YouTubeConfig = {}): MusicSource {
     id: 'youtube',
     label: 'YouTube',
 
-    async search(query, limit = 20, signal?: AbortSignal) {
+    async search(query, limit = 20, signal, onPartial) {
       if (signal?.aborted) return [];
       try {
-        const tracks = await searchOnDevice(query, limit);
+        const { tracks } = await searchOnDeviceWithStats(query, limit, signal, onPartial);
         if (signal?.aborted) return [];
         if (tracks.length > 0) {
           reportWorking();
@@ -706,6 +764,7 @@ export function createYouTubeSource(config: YouTubeConfig = {}): MusicSource {
 export function __resetYouTubeForTests(): void {
   ytModule = null;
   sessionPromise = null;
+  searchWatches = [];
   inflight.clear();
   urlCache.clear();
   resolving.clear();

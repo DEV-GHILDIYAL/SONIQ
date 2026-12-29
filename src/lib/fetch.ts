@@ -66,6 +66,24 @@ export async function fetchJson<T>(url: string, options: FetchOptions = {}): Pro
   }
 }
 
+/** Read a response's text, handing over each piece as it arrives. Returns it unread again. */
+export async function readAsItArrives(
+  res: Response,
+  onText: (piece: string) => void,
+): Promise<Response> {
+  const reader = res.body?.getReader();
+  if (!reader) return res;
+  const decoder = new TextDecoder();
+  let text = '';
+  for (;;) {
+    const { done, value } = await reader.read();
+    const piece = done ? decoder.decode() : decoder.decode(value, { stream: true });
+    text += piece;
+    if (piece) onText(piece);
+    if (done) return new Response(text, { status: res.status, headers: res.headers });
+  }
+}
+
 /** Status of a request with the given headers (body discarded). 0 on network error / timeout. */
 export async function fetchStatus(
   url: string,

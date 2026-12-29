@@ -157,6 +157,8 @@ export default function FindScreen() {
   const pending = canSearch && (result?.key !== requestKey || activeQuery !== query.trim());
   const showSkeleton = !result || result.status === 'loading' || (tracks.length === 0 && pending);
   const updating = !!result && (result.updating || pending) && !showSkeleton;
+  // Songs still being added are announced below the list, so nothing above them moves.
+  const adding = updating && !offline && !pending && !result?.saved && tracks.length > 0;
   const errorMessage =
     result?.status === 'error' && result.key === requestKey ? result.message : undefined;
 
@@ -414,7 +416,7 @@ export default function FindScreen() {
           ListHeaderComponent={
             <>
               {chips}
-              {updating ? (
+              {updating && !adding ? (
                 <View style={styles.statusHead}>
                   <Text style={[type.caption, { color: colors.textMuted }]} numberOfLines={1}>
                     {offline
@@ -425,10 +427,10 @@ export default function FindScreen() {
                   </Text>
                 </View>
               ) : null}
-              {tracks.length > 1 ? (
+              {tracks.length > 0 ? (
                 <View style={styles.resultsHead}>
                   <Text style={[type.caption, styles.flex, { color: colors.textMuted }]}>
-                    {tracks.length} songs
+                    {tracks.length === 1 ? '1 song' : `${tracks.length} songs`}
                   </Text>
                   <Pressable
                     onPress={playAll}
@@ -450,6 +452,13 @@ export default function FindScreen() {
             </>
           }
           ListEmptyComponent={renderResults()}
+          ListFooterComponent={
+            adding ? (
+              <Text style={[type.caption, styles.adding, { color: colors.textMuted }]}>
+                Finding more songs…
+              </Text>
+            ) : undefined
+          }
           contentContainerStyle={{ paddingBottom: CONTENT_BOTTOM_PADDING }}
           keyboardShouldPersistTaps="handled"
           keyboardDismissMode="on-drag"
@@ -463,6 +472,8 @@ const styles = StyleSheet.create({
   // A horizontal list in a column must not grow or shrink (it got cut off on PC).
   suggestionRow: { flexGrow: 0, flexShrink: 0 },
   resultsHead: {
+    // Same height before "Play all" shows up, so the first song doesn't move.
+    minHeight: 30 + spacing.sm,
     flexDirection: 'row',
     alignItems: 'center',
     paddingHorizontal: spacing.page,
@@ -528,6 +539,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   chips: { gap: spacing.sm, paddingHorizontal: spacing.page, paddingVertical: spacing.md },
+  adding: { paddingHorizontal: spacing.page, paddingVertical: spacing.md },
   statusHead: { paddingHorizontal: spacing.page, paddingBottom: spacing.xs },
   browse: { paddingHorizontal: spacing.page, paddingBottom: CONTENT_BOTTOM_PADDING },
 });

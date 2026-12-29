@@ -108,12 +108,18 @@ function interleave(lists: readonly Track[][]): Track[] {
   return out;
 }
 
+/** On screen: songs on this phone, then YouTube (usually the wanted song), then the rest. */
+function forScreen(tracks: readonly Track[]): Track[] {
+  const rank = (t: Track) => (t.source === 'local' ? 0 : t.source === 'youtube' ? 1 : 2);
+  return [...tracks].sort((a, b) => rank(a) - rank(b));
+}
+
 export function createRegistry(adapters: readonly MusicSource[]): Registry {
   // Per registry instance (each test gets a fresh one).
   const urlCache = new Map<string, { url: string; at: number }>();
   const inFlight = new Map<string, Promise<string>>();
   const searchCache = new Map<string, { tracks: Track[]; at: number }>();
-  const searchInFlight = new Map<string, Promise<Track[]>>();
+  const searchInFlight = new Map<string, { job: Promise<Track[]>; signal?: AbortSignal }>();
   const byId = new Map(adapters.map((a) => [a.id, a] as const));
 
   const self: Registry = {
@@ -141,15 +147,16 @@ export function createRegistry(adapters: readonly MusicSource[]): Registry {
       const hit = searchCache.get(key);
       if (hit && Date.now() - hit.at < SEARCH_CACHE_MS) {
         const tracks = hit.tracks.filter(visible);
-        onBatch({ tracks, replace: true });
+        onBatch({ tracks: forScreen(tracks), replace: true });
         return tracks;
       }
-      const saved = useSearchCacheStore.getState().getSaved(key);
-      if (saved && saved.length > 0) onBatch({ tracks: saved.filter(visible), replace: true });
+      const saved = useSearchCacheStore.getState().getSaved(key)?.filter(visible) ?? [];
+      if (saved.length > 0) onBatch({ tracks: forScreen(saved), replace: true });
       const pending = searchInFlight.get(key);
-      if (pending) {
-        const tracks = (await pending).filter(visible);
-        onBatch({ tracks, replace: true });
+      // A cancelled search will only fail, so don't wait for that one.
+      if (pending && !pending.signal?.aborted) {
+        const tracks = (await pending.job).filter(visible);
+        onBatch({ tracks: forScreen(tracks), replace: true });
         return tracks;
       }
 
@@ -158,9 +165,19 @@ export function createRegistry(adapters: readonly MusicSource[]): Registry {
         const emitted = new Set<string>();
         const failures: unknown[] = [];
         let batches = 0;
+        let youtubePending = targets.some((s) => s.id === 'youtube');
         const emit = () => {
-          const fresh = interleave(lists).filter((t) => visible(t) && !emitted.has(t.id));
-          if (fresh.length === 0 && batches === 0) return;
+          // Don't swap a full saved list for the first few songs of the new one.
+          if (saved.length > 0 || signal?.aborted) return;
+          // The rest waits for YouTube: added later, its songs would land below or move the list.
+          const ready = lists.filter((_, i) => {
+            const id = targets[i]?.id;
+            return !youtubePending || id === 'youtube' || id === 'local';
+          });
+          const fresh = forScreen(interleave(ready)).filter(
+            (t) => visible(t) && !emitted.has(t.id),
+          );
+          if (fresh.length === 0) return;
           for (const t of fresh) emitted.add(t.id);
           onBatch({ tracks: fresh, replace: batches === 0 });
           batches += 1;
@@ -169,13 +186,15 @@ export function createRegistry(adapters: readonly MusicSource[]): Registry {
         await Promise.all(
           targets.map(async (source, i) => {
             try {
-              const tracks = await source.search(q, limit, signal);
-              if (signal?.aborted) return;
-              lists[i] = tracks;
-              emit();
+              lists[i] = await source.search(q, limit, signal, (partial) => {
+                lists[i] = partial;
+                emit();
+              });
             } catch (err) {
               failures.push(err);
             }
+            if (source.id === 'youtube') youtubePending = false;
+            emit();
           }),
         );
         if (signal?.aborted) throw new Error('Search aborted');
@@ -184,7 +203,9 @@ export function createRegistry(adapters: readonly MusicSource[]): Registry {
           throw first instanceof Error ? first : new Error('Search failed');
         }
         const tracks = interleave(lists).filter(visible);
-        if (batches === 0) onBatch({ tracks, replace: true });
+        // Saved songs stay when the new answer is incomplete (weak network, offline).
+        if (batches === 0 && (saved.length === 0 || failures.length === 0))
+          onBatch({ tracks: forScreen(tracks), replace: true });
         if (failures.length === 0) {
           searchCache.set(key, { tracks, at: Date.now() });
           if (searchCache.size > SEARCH_CACHE_MAX) {
@@ -194,8 +215,10 @@ export function createRegistry(adapters: readonly MusicSource[]): Registry {
           useSearchCacheStore.getState().save(key, tracks);
         }
         return tracks;
-      })().finally(() => searchInFlight.delete(key));
-      searchInFlight.set(key, job);
+      })().finally(() => {
+        if (searchInFlight.get(key)?.job === job) searchInFlight.delete(key);
+      });
+      searchInFlight.set(key, { job, signal });
       return job;
     },
 
