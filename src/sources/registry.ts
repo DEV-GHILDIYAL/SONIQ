@@ -4,6 +4,7 @@
  */
 import { env } from '@/lib/env';
 import { TrackUnavailableError } from '@/lib/errors';
+import type { LyricLine } from '@/lib/lyricsMatch';
 import { useSearchCacheStore } from '@/store/searchCacheStore';
 import { isUnavailable } from '@/store/unavailableStore';
 import { archiveSource } from './archive';
@@ -66,6 +67,8 @@ export interface Registry {
   getPlaybackSource(track: Track, options?: { preferDownload?: boolean }): Promise<PlaybackSource>;
   /** Warm up a track that is about to play (no-op for sources without prefetch). */
   prefetch(track: Track): Promise<void>;
+  /** Timed words of the recording; empty for sources without captions. */
+  getCaptions(track: Track): Promise<LyricLine[]>;
   /** Album / artist pages. `key` = "<source>:<id>" (see albumKey / artistKey). */
   getAlbum(key: string): Promise<TrackCollection>;
   getArtist(key: string): Promise<TrackCollection>;
@@ -235,6 +238,10 @@ export function createRegistry(adapters: readonly MusicSource[]): Registry {
       if (URL_CACHED_SOURCES.has(track.source)) await self.getStreamUrl(track);
     },
 
+    async getCaptions(track) {
+      return (await byId.get(track.source)?.getCaptions?.(track)) ?? [];
+    },
+
     async getAlbum(key) {
       const [id, albumId] = splitKey(key);
       const source = byId.get(id);
@@ -275,5 +282,6 @@ export const searchAllWithBatches = registry.searchAllWithBatches;
 export const getStreamUrl = registry.getStreamUrl;
 export const getPlaybackSource = registry.getPlaybackSource;
 export const prefetch = registry.prefetch;
+export const getCaptions = registry.getCaptions;
 export const getAlbum = registry.getAlbum;
 export const getArtist = registry.getArtist;

@@ -56,6 +56,80 @@ export function activeLineIndex(lines: readonly LyricLine[], positionSec: number
   return index;
 }
 
+/** Consonants of the Indic blocks: Unicode gives them all the same order, from 0x15. */
+const INDIC = 'kkggnccjjnttddnttddnnppbbmyrrlllvsssh';
+
+/** Consonants only, so "कैसे" and "kaise" are equal. */
+function sound(word: string): string {
+  return word
+    .normalize('NFD')
+    .replace(/[\u0900-\u0d7f]/g, (c) => INDIC[(c.charCodeAt(0) & 0x7f) - 0x15] ?? '')
+    .toLowerCase()
+    .replace(/[^a-z]|[aeiou]/g, '')
+    .replace(/ph|f/g, 'p')
+    .replace(/([kgcjtdbs])h/g, '$1')
+    .replace(/w/g, 'v')
+    .replace(/z/g, 'j')
+    .replace(/q/g, 'k')
+    .replace(/(.)\1+/g, '$1');
+}
+
+const WORD_SEC = 0.45;
+
+/** Every word with its (estimated) time; one-consonant words match too much. */
+function timedSounds(lines: readonly LyricLine[]): { at: number; sound: string }[] {
+  return lines.flatMap((line, i) => {
+    const parts = line.text.split(/\s+/).filter(Boolean);
+    const untilNext = (lines[i + 1]?.timeSec ?? Infinity) - line.timeSec;
+    const step = Math.min(WORD_SEC, untilNext / parts.length);
+    return parts
+      .map((w, j) => ({ at: line.timeSec + step * j, sound: sound(w) }))
+      .filter((w) => w.sound.length > 1);
+  });
+}
+
+const MAX_SHIFT_SEC = 60;
+const WINDOW_SEC = 1.5;
+/** Captions run up to ~0.6 s early, so smaller shifts mean "already in sync". */
+const MIN_SHIFT_SEC = 1;
+const MIN_VOTES = 10;
+
+/**
+ * Seconds to add to the lyrics so they fit the recording's captions; 0 when they already do
+ * or it isn't clear. Every equal word votes for a shift, rare words count more.
+ * shortcut: one shift per song, use one per part if videos with a break in the middle matter.
+ */
+export function findShift(lyrics: readonly LyricLine[], captions: readonly LyricLine[]): number {
+  const heard = new Map<string, number[]>();
+  for (const w of timedSounds(captions)) heard.set(w.sound, [...(heard.get(w.sound) ?? []), w.at]);
+  const votes: { shift: number; weight: number }[] = [];
+  for (const w of timedSounds(lyrics)) {
+    const times = heard.get(w.sound) ?? [];
+    for (const t of times) {
+      const shift = t - w.at;
+      if (Math.abs(shift) <= MAX_SHIFT_SEC) votes.push({ shift, weight: 1 / times.length });
+    }
+  }
+  votes.sort((a, b) => a.shift - b.shift);
+
+  // Slide a window over the sorted votes.
+  let start = 0;
+  let sum = 0;
+  const windows = votes.map((v, end) => {
+    sum += v.weight;
+    for (; v.shift - (votes[start]?.shift ?? 0) > WINDOW_SEC; start++)
+      sum -= votes[start]?.weight ?? 0;
+    return { sum, shift: votes[(start + end) >> 1]?.shift ?? 0 };
+  });
+  const top = windows.reduce((a, b) => (b.sum > a.sum ? b : a), { sum: 0, shift: 0 });
+  const second = Math.max(
+    0,
+    ...windows.filter((w) => Math.abs(w.shift - top.shift) > 2).map((w) => w.sum),
+  );
+  const clear = top.sum >= MIN_VOTES && top.sum >= 2 * second;
+  return clear && Math.abs(top.shift) >= MIN_SHIFT_SEC ? Math.round(top.shift * 10) / 10 : 0;
+}
+
 const NOISE = new Set(
   (
     'official video videos audio song songs full lyric lyrics lyrical music hd hq 4k 8k uhd ' +

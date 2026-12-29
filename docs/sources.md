@@ -34,6 +34,7 @@ export interface MusicSource {
   getPlaybackSource?(track: Track): Promise<PlaybackSource>; // optional: direct stream + headers
   getAlbum?(albumId: string): Promise<TrackCollection>;
   getArtist?(artistId: string): Promise<TrackCollection>;
+  getCaptions?(track: Track): Promise<LyricLine[]>; // optional: spoken words + time, sirf lyrics ki timing naapne ke liye
 }
 
 export interface PlaybackSource {

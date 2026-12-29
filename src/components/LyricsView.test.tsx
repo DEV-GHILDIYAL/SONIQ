@@ -9,8 +9,10 @@ const mockSeek = jest.fn();
 jest.mock('@/player/engine', () => ({ seek: (s: number) => mockSeek(s) }));
 const mockLoad = jest.fn();
 const mockSaveOffset = jest.fn();
+const mockMeasure = jest.fn();
 jest.mock('@/lib/lyrics', () => ({
   loadLyrics: (...a: unknown[]) => mockLoad(...a),
+  measureLyricsOffset: (...a: unknown[]) => mockMeasure(...a),
   saveLyricsOffset: (...a: unknown[]) => mockSaveOffset(...a),
 }));
 
@@ -25,6 +27,7 @@ const synced = entry({
 
 beforeEach(() => {
   jest.clearAllMocks();
+  mockMeasure.mockResolvedValue(null);
   usePlayerStore.setState({ ...initialPlayerState, queue: createQueue([makeTrack(1)]) });
 });
 
@@ -41,6 +44,15 @@ it('lights the current line, and a tap jumps to its corrected time', async () =>
   expect(line('Line one')).toBeSelected();
   await fireEvent.press(line('Line two'));
   expect(mockSeek).toHaveBeenCalledWith(10.5);
+});
+
+it('moves the lyrics once the timing is measured', async () => {
+  mockLoad.mockResolvedValue(synced);
+  mockMeasure.mockResolvedValue({ ...synced, offsetSec: 4 });
+  await render(<LyricsView />);
+  await act(async () => usePlayerStore.setState({ positionSec: 10.2 }));
+  expect(line('Line one')).toBeSelected();
+  expect(screen.getByText(/\+4\.0 s/)).toBeOnTheScreen();
 });
 
 it('says when nothing was found, and retries after an error', async () => {

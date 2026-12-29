@@ -19,6 +19,7 @@ import type { Innertube } from 'youtubei.js';
 import { TrackUnavailableError } from '@/lib/errors';
 import { buildUrl, fetchJson, fetchStatus, HttpError } from '@/lib/fetch';
 import { FileKvCache } from '@/lib/fileKvCache';
+import type { LyricLine } from '@/lib/lyricsMatch';
 import { downloadMedia, getCachedMedia, MediaDownloadError } from '@/lib/mediaCache';
 import { useSourceHealthStore } from '@/store/sourceHealthStore';
 import type { MusicSource, PlaybackSource, SourceHealth, Track } from './types';
@@ -35,6 +36,8 @@ const URL_CACHE_MAX = 50;
 /** YouTube refuses some brand new sessions too (17-50% when measured), so try a few. */
 const MAX_SESSIONS = 6;
 const URL_CHECK_TIMEOUT_MS = 4_000;
+/** YouTube limits caption downloads per network; after a failure leave it alone this long. */
+const CAPTIONS_PAUSE_MS = 10 * 60_000;
 
 export interface YouTubeConfig {
   /** Optional SONIQ server used when on-device fails. */
@@ -370,6 +373,38 @@ async function resolveAudio(videoId: string, useCache = true): Promise<ResolvedA
   return job;
 }
 
+interface CaptionsFile {
+  events?: { tStartMs?: number; segs?: { utf8?: string; tOffsetMs?: number }[] }[];
+}
+
+let captionsPausedUntil = 0;
+
+/** Automatic captions time every word of this exact video; uploaded ones time whole lines. */
+async function loadCaptions(videoId: string): Promise<LyricLine[]> {
+  if (Date.now() < captionsPausedUntil) throw new Error('YouTube captions are paused');
+  const yt = await getSession();
+  const info = await yt.getBasicInfo(videoId, { client: CLIENT });
+  const tracks = info.captions?.caption_tracks ?? [];
+  const chosen = tracks.find((t) => t.kind === 'asr') ?? tracks[0];
+  if (!chosen) return [];
+  const url = `${chosen.base_url.replace(/&fmt=[^&]*/, '')}&fmt=json3`;
+  try {
+    const file =
+      Platform.OS === 'web'
+        ? ((await (await desktopFetch(url)).json()) as CaptionsFile)
+        : await fetchJson<CaptionsFile>(url);
+    return (file.events ?? []).flatMap((e) =>
+      (e.segs ?? []).map((s) => ({
+        timeSec: ((e.tStartMs ?? 0) + (s.tOffsetMs ?? 0)) / 1000,
+        text: s.utf8 ?? '',
+      })),
+    );
+  } catch (err) {
+    captionsPausedUntil = Date.now() + CAPTIONS_PAUSE_MS;
+    throw err;
+  }
+}
+
 /** Download one video with the resolved URL. Returns a file:// URI. */
 async function downloadOnDevice(videoId: string): Promise<string> {
   const started = Date.now();
@@ -585,6 +620,8 @@ export function createYouTubeSource(config: YouTubeConfig = {}): MusicSource {
       }
     },
 
+    getCaptions: (track) => loadCaptions(videoId(track)),
+
     async checkHealth() {
       const steps: string[] = [`Server fallback: ${server ? 'configured' : 'not set'}`];
       try {
@@ -657,4 +694,5 @@ export function __resetYouTubeForTests(): void {
   inflight.clear();
   urlCache.clear();
   resolving.clear();
+  captionsPausedUntil = 0;
 }

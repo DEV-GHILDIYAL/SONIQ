@@ -1,7 +1,10 @@
 import { Platform } from 'react-native';
+import { getCaptions } from '@/sources/registry';
+import type { Track } from '@/sources/types';
 import { buildUrl, fetchJson, HttpError } from './fetch';
 import { FileKvCache } from './fileKvCache';
 import {
+  findShift,
   isBest,
   parseLrc,
   pickRecord,
@@ -22,9 +25,11 @@ const DEFAULT_WAIT_SEC = 60;
 export interface SongLyrics {
   /** Null: LRCLIB has no lyrics we are sure about. */
   lyrics: Lyrics | null;
-  /** Listener's correction: lines show this much later (negative: earlier). */
+  /** Lines show this much later (negative: earlier): measured, or set by the listener. */
   offsetSec: number;
   savedAt: number;
+  /** The offset was measured against the recording; don't measure again. */
+  measured?: boolean;
 }
 
 const memory = new Map<string, SongLyrics>();
@@ -102,6 +107,22 @@ export async function loadLyrics(
   };
   await save(id, entry);
   return entry;
+}
+
+/**
+ * Lyrics are often timed for the album version while a video has an intro. Measure the
+ * difference once per song. Null: nothing to change. Throws when captions can't be loaded.
+ */
+export async function measureLyricsOffset(track: Track): Promise<SongLyrics | null> {
+  const before = await readSaved(track.id);
+  if (!before?.lyrics?.synced || before.measured || before.offsetSec !== 0) return null;
+  const shift = findShift(before.lyrics.synced, await getCaptions(track));
+  // The listener may have corrected it while we were loading.
+  const saved = await readSaved(track.id);
+  if (!saved || saved.offsetSec !== 0) return null;
+  const entry = { ...saved, offsetSec: shift, measured: true };
+  await save(track.id, entry);
+  return shift === 0 ? null : entry;
 }
 
 /** Remember the listener's timing correction for a song. */

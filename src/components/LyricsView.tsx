@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ComponentRef } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { friendlyError } from '@/lib/errors';
-import { loadLyrics, saveLyricsOffset, type SongLyrics } from '@/lib/lyrics';
+import { loadLyrics, measureLyricsOffset, saveLyricsOffset, type SongLyrics } from '@/lib/lyrics';
 import { activeLineIndex, type LyricLine } from '@/lib/lyricsMatch';
 import { seek } from '@/player/engine';
 import { currentTrack } from '@/player/queue';
@@ -43,12 +43,20 @@ function SongLyricsView({ track, durationSec }: { track: Track; durationSec: num
     const abort = new AbortController();
     loadLyrics(id, { title, artist, durationSec }, abort.signal)
       .then((d) => {
-        if (!abort.signal.aborted) setData(d);
+        if (abort.signal.aborted) return;
+        setData(d);
+        // Show the lyrics first; the timing follows. Without captions they stay as they are.
+        measureLyricsOffset(track)
+          .then((m) => {
+            if (m && !abort.signal.aborted) setData(m);
+          })
+          .catch(() => undefined);
       })
       .catch((err: unknown) => {
         if (!abort.signal.aborted) setError(err);
       });
     return () => abort.abort();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- track is keyed by id
   }, [id, title, artist, durationSec, attempt]);
 
   if (error) {

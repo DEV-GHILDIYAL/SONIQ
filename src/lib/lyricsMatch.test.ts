@@ -1,4 +1,5 @@
 import {
+  findShift,
   activeLineIndex,
   isRoman,
   parseLrc,
@@ -90,5 +91,35 @@ describe('pickRecord', () => {
       duration: 220,
     });
     expect(pickRecord(believer, [other])).toBeNull();
+  });
+});
+
+describe('findShift', () => {
+  // Roman lyrics (album timing) against Hindi captions of the video, word by word.
+  const lyrics = [
+    { timeSec: 3, text: 'Kaise ho theek ho' },
+    { timeSec: 5, text: 'Kya chal raha hai milte hain jald' },
+    { timeSec: 9, text: 'Tera naam sabne suna kabhi' },
+    { timeSec: 12, text: 'Dushman mere jalte rahte' },
+  ];
+  const heard = (shift: number) =>
+    [
+      { timeSec: 3, text: 'कैसे हो ठीक हो' },
+      { timeSec: 5, text: 'क्या चल रहा है मिलते हैं जल्द' },
+      { timeSec: 9, text: 'तेरा नाम सबने सुना कभी' },
+      { timeSec: 12, text: 'दुश्मन मेरे जलते रहते' },
+    ].map((l) => ({ ...l, timeSec: l.timeSec + shift }));
+
+  it('finds a video intro across scripts', () => {
+    expect(findShift(lyrics, heard(4.1))).toBeCloseTo(4.1, 1);
+    expect(findShift(lyrics, heard(-2))).toBeCloseTo(-2, 1);
+  });
+
+  it('leaves lyrics alone when they fit, or when it is not clear', () => {
+    expect(findShift(lyrics, heard(-0.5))).toBe(0);
+    expect(findShift(lyrics, [])).toBe(0);
+    expect(findShift(lyrics, heard(4).slice(0, 1))).toBe(0);
+    // The same words twice: either could be right.
+    expect(findShift(lyrics, [...heard(4), ...heard(24)])).toBe(0);
   });
 });

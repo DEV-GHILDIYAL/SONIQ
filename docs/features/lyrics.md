@@ -9,7 +9,7 @@
 5. **Cache:** mili hui lyrics phone pe save (offline chalegi). "Not found" 7 din yaad, taaki baar baar request na jaye.
 6. **Request kab:** sirf jab user lyrics khole, poori queue ke liye nahi. 429 aaye to `Retry-After` maano.
 7. **UI:** `src/app/player.tsx` mein Lyrics button; artwork ki jagah lyrics. Desktop: `RightPanel` mein Lyrics tab. States: loading, not found, offline, sirf plain text.
-8. **Sync:** `playerStore.positionSec` se. Jam mein alag kaam nahi, har phone apni position follow karega. Video ka intro alag ho to -/+ 0.5 s adjust, per song save.
+8. **Sync:** `playerStore.positionSec` se. Jam mein alag kaam nahi, har phone apni position follow karega. Video ka intro alag ho to timing YouTube ke captions se apne aap naapi jaati hai (ek baar, per song save). Captions na hon ya match saaf na ho to -/+ 0.5 s se khud adjust; user ka apna adjustment kabhi nahi badalta.
 9. **Tests:** LRC parser, title cleaning, match chunna (galat duration reject). Network mock.
 10. **Limits:** har gaane ki lyrics nahi milegi. LRCLIB lyrics data ka koi license nahi batata, isliye personal use ke liye; Play Store build mein off.
 11. **Out of scope:** karaoke (vocals hatana), word-by-word highlight, translation, lyrics edit/upload.

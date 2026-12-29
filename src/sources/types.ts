@@ -3,6 +3,8 @@
  * See docs/sources.md before changing anything here.
  */
 
+import type { LyricLine } from '@/lib/lyricsMatch';
+
 /** Identifier of a music source. Add new sources to this union. */
 /** 'jamendo' was removed; it stays in the type so old saved songs still load. */
 export type SourceId = 'jamendo' | 'archive' | 'fma' | 'local' | 'youtube';
@@ -85,6 +87,8 @@ export interface MusicSource {
   getAlbum?(albumId: string): Promise<TrackCollection>;
   /** Optional: tracks by an artist (artistId from Track.artistId). */
   getArtist?(artistId: string): Promise<TrackCollection>;
+  /** Optional: words of the recording with their times, to time lyrics. Empty when it has none. */
+  getCaptions?(track: Track): Promise<LyricLine[]>;
   /** Optional: self-test used by Settings. Never throws. */
   checkHealth?(): Promise<SourceHealth>;
   /** Optional: warm up a track before it plays (e.g. download it). Never throws. */

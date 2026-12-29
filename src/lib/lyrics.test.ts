@@ -1,3 +1,4 @@
+import type { Track } from '@/sources/types';
 import { mockFetch } from '@/test/mockFetch';
 
 const mockDisk = new Map<string, ArrayBuffer>();
@@ -7,6 +8,8 @@ jest.mock('./fileKvCache', () => ({
     set = async (k: string, v: ArrayBuffer) => void mockDisk.set(k, v);
   },
 }));
+const mockCaptions = jest.fn();
+jest.mock('@/sources/registry', () => ({ getCaptions: () => mockCaptions() }));
 jest.mock('./updates', () => ({ currentVersion: () => '1.2.3' }));
 
 const song = { title: 'Believer', artist: 'Imagine Dragons', durationSec: 204 };
@@ -63,6 +66,43 @@ it('does not remember a failed lookup', async () => {
   await expect(loadLyrics('a', song)).rejects.toThrow(/network/i);
   mockFetch([['lrclib.net', [record]]]);
   expect((await loadLyrics('a', song)).lyrics).not.toBeNull();
+});
+
+describe('measured timing', () => {
+  const track = { id: 'a', source: 'youtube', ...song } as Track;
+  const text = 'one two three four five six seven eight nine ten eleven twelve thirteen fourteen';
+  const load = async () => {
+    mockFetch([['lrclib.net', [{ ...record, syncedLyrics: `[00:01.00]${text}` }]]]);
+    const lyrics = restart();
+    await lyrics.loadLyrics('a', song);
+    return lyrics;
+  };
+  beforeEach(() => mockCaptions.mockReset().mockResolvedValue([{ timeSec: 5, text }]));
+
+  it('is saved, and measured only once', async () => {
+    const lyrics = await load();
+    expect((await lyrics.measureLyricsOffset(track))?.offsetSec).toBe(4);
+    await lyrics.saveLyricsOffset('a', 0);
+    expect(await lyrics.measureLyricsOffset(track)).toBeNull();
+    expect((await lyrics.loadLyrics('a', song)).offsetSec).toBe(0);
+  });
+
+  it("never replaces the listener's own correction, even one made meanwhile", async () => {
+    const lyrics = await load();
+    mockCaptions.mockImplementation(async () => {
+      await lyrics.saveLyricsOffset('a', 2.5);
+      return [{ timeSec: 5, text }];
+    });
+    expect(await lyrics.measureLyricsOffset(track)).toBeNull();
+    expect((await lyrics.loadLyrics('a', song)).offsetSec).toBe(2.5);
+  });
+
+  it('tries again next time when captions could not be loaded', async () => {
+    const lyrics = await load();
+    mockCaptions.mockRejectedValueOnce(new Error('429'));
+    await expect(lyrics.measureLyricsOffset(track)).rejects.toThrow('429');
+    expect((await lyrics.measureLyricsOffset(track))?.offsetSec).toBe(4);
+  });
 });
 
 it('waits as long as the server asks after a 429', async () => {

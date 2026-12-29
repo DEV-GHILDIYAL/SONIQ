@@ -74,7 +74,7 @@ function mockServer(routes: Record<string, [number, unknown]>) {
     const url = String(input);
     const hit = Object.entries(routes).find(([path]) => url.includes(path));
     const [status, body] = hit?.[1] ?? [404, {}];
-    return { ok: status < 300, status, json: async () => body } as Response;
+    return { ok: status < 300, status, headers: new Headers(), json: async () => body } as Response;
   });
   globalThis.fetch = fn as unknown as typeof fetch;
   return fn;
@@ -95,6 +95,28 @@ beforeEach(() => {
 
 describe('youtube source (on-device, VISIONOS)', () => {
   const source = createYouTubeSource();
+
+  it('reads automatic captions word by word, and pauses after a refusal', async () => {
+    const caption_tracks = [
+      { kind: undefined, base_url: 'https://yt.test/timedtext?lang=en&fmt=srv3' },
+      { kind: 'asr', base_url: 'https://yt.test/timedtext?lang=hi&fmt=srv3' },
+    ];
+    mockGetBasicInfo.mockResolvedValue({ ...info(), captions: { caption_tracks } });
+    const events = [
+      { tStartMs: 4720, segs: [{ utf8: 'hola' }, { utf8: ' amigo', tOffsetMs: 920 }] },
+    ];
+    const fetch = mockServer({ 'lang=hi&fmt=json3': [200, { events: [...events, {}] }] });
+    expect(await source.getCaptions?.(track)).toEqual([
+      { timeSec: 4.72, text: 'hola' },
+      { timeSec: 5.64, text: ' amigo' },
+    ]);
+    expect(fetch).toHaveBeenCalledTimes(1);
+
+    const refused = mockServer({ timedtext: [429, {}] });
+    await expect(source.getCaptions?.(track)).rejects.toThrow('429');
+    await expect(source.getCaptions?.(track)).rejects.toThrow('paused');
+    expect(refused).toHaveBeenCalledTimes(1);
+  });
 
   it('searches on-device and drops items without duration', async () => {
     mockSearch.mockResolvedValue({
