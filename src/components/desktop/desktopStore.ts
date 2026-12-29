@@ -2,11 +2,11 @@ import { create } from 'zustand';
 import { createJSONStorage, persist } from 'zustand/middleware';
 import { appStorage } from '@/lib/appStorage';
 
-export type PanelTab = 'queue' | 'friends';
+export type PanelTab = 'queue' | 'lyrics' | 'friends';
 
 /** Desktop-only UI state (remembered between launches). */
 interface DesktopState {
-  /** Right panel (Up next / Friends) open. */
+  /** Right panel (Up next / Lyrics / Friends) open. */
   panelOpen: boolean;
   panelTab: PanelTab;
   togglePanel: () => void;

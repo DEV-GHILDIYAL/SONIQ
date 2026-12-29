@@ -1,6 +1,6 @@
 {
   "name": "soniq",
-  "version": "1.11.2",
+  "version": "1.12.0",
   "main": "expo-router/entry",
   "expo": {
     "autolinking": {

@@ -4,6 +4,8 @@ export class HttpError extends Error {
   constructor(
     readonly status: number,
     readonly url: string,
+    /** Seconds the server asked us to wait (429), when it said so. */
+    readonly retryAfterSec?: number,
   ) {
     super(`Request failed (${status})`);
     this.name = 'HttpError';
@@ -53,7 +55,10 @@ export async function fetchJson<T>(url: string, options: FetchOptions = {}): Pro
         `Network error: ${err instanceof Error ? err.message : String(err)}. Check your connection.`,
       );
     }
-    if (!res.ok) throw new HttpError(res.status, url);
+    if (!res.ok) {
+      const wait = res.status === 429 ? Number(res.headers.get('Retry-After')) : 0;
+      throw new HttpError(res.status, url, wait > 0 ? wait : undefined);
+    }
     return (await res.json()) as T;
   } finally {
     clearTimeout(timeout);

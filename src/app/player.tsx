@@ -15,6 +15,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Artwork } from '@/components/Artwork';
 import { EmptyState } from '@/components/EmptyState';
 import { IconButton } from '@/components/IconButton';
+import { LyricsView } from '@/components/LyricsView';
 import { LiveProgressBar } from '@/components/ProgressBar';
 import { SleepTimerSheet, useSleepLabel } from '@/components/SleepTimerSheet';
 import { colorFor, radius, spacing, type, useTheme, withAlpha } from '@/components/theme';
@@ -74,6 +75,7 @@ export default function PlayerScreen() {
     return !!t && s.recommendedIds.includes(t.id);
   });
   const [sleepOpen, setSleepOpen] = useState(false);
+  const [lyricsOpen, setLyricsOpen] = useState(false);
 
   const close = (
     <IconButton icon="chevron-down" label="Close player" size={26} onPress={() => router.back()} />
@@ -180,7 +182,11 @@ export default function PlayerScreen() {
         </View>
 
         <View style={styles.artWrap}>
-          <Artwork seed={track.id} uri={track.artworkUrl} size={artSize} style={styles.art} />
+          {lyricsOpen ? (
+            <LyricsView />
+          ) : (
+            <Artwork seed={track.id} uri={track.artworkUrl} size={artSize} style={styles.art} />
+          )}
           {djActive ? (
             <Pressable
               onPress={() => {
@@ -361,9 +367,33 @@ export default function PlayerScreen() {
             </View>
           </View>
 
-          <Text style={[type.caption, styles.queueInfo, { color: colors.textFaint }]}>
-            {queue.index + 1} of {queue.tracks.length} in queue
-          </Text>
+          <View style={styles.queueInfo}>
+            <Text style={[type.caption, { color: colors.textFaint }]}>
+              {queue.index + 1} of {queue.tracks.length} in queue
+            </Text>
+            <Pressable
+              onPress={() => setLyricsOpen(!lyricsOpen)}
+              hitSlop={10}
+              accessibilityRole="button"
+              accessibilityLabel={lyricsOpen ? 'Hide lyrics' : 'Show lyrics'}
+              style={({ pressed }) => [
+                styles.skip,
+                {
+                  backgroundColor: lyricsOpen ? colors.accent : colors.surfaceHigh,
+                  opacity: pressed ? 0.6 : 1,
+                },
+              ]}
+            >
+              <Text
+                style={[
+                  type.caption,
+                  { color: lyricsOpen ? colors.onAccent : colors.text, fontWeight: '700' },
+                ]}
+              >
+                Lyrics
+              </Text>
+            </Pressable>
+          </View>
         </View>
       </View>
       <SleepTimerSheet visible={sleepOpen} onClose={() => setSleepOpen(false)} />
@@ -426,5 +456,10 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   playIconNudge: { marginLeft: 4 },
-  queueInfo: { textAlign: 'center' },
+  queueInfo: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: spacing.md,
+  },
 });

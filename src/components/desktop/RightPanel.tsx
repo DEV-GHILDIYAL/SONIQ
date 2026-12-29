@@ -12,6 +12,7 @@ import { currentTrack } from '@/player/queue';
 import { useIsLiked, useLikedStore } from '@/store/likedStore';
 import { usePlayerStore } from '@/store/playerStore';
 import { Artwork } from '../Artwork';
+import { LyricsView } from '../LyricsView';
 import { UserAvatar } from '../UserAvatar';
 import { colorFor, radius, spacing, type, useTheme, withAlpha } from '../theme';
 import { useDesktopStore, type PanelTab } from './desktopStore';
@@ -24,6 +25,7 @@ function Tabs() {
   const tab = useDesktopStore((s) => s.panelTab);
   const items: { id: PanelTab; label: string }[] = [
     { id: 'queue', label: 'Up next' },
+    { id: 'lyrics', label: 'Lyrics' },
     { id: 'friends', label: 'Friends' },
   ];
   return (
@@ -292,7 +294,7 @@ function Friends() {
   );
 }
 
-/** Desktop right side: what's playing + up next, or your friends and their Jams. */
+/** Desktop right side: what's playing + up next, its lyrics, or your friends and their Jams. */
 export function RightPanel() {
   const { colors } = useTheme();
   const tab = useDesktopStore((s) => s.panelTab);
@@ -301,9 +303,13 @@ export function RightPanel() {
       style={[styles.root, { backgroundColor: colors.surface, borderLeftColor: colors.border }]}
     >
       <Tabs />
-      <ScrollView contentContainerStyle={styles.scroll}>
-        {tab === 'queue' ? <UpNext /> : <Friends />}
-      </ScrollView>
+      {tab === 'lyrics' ? (
+        <LyricsView />
+      ) : (
+        <ScrollView contentContainerStyle={styles.scroll}>
+          {tab === 'queue' ? <UpNext /> : <Friends />}
+        </ScrollView>
+      )}
     </View>
   );
 }

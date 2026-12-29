@@ -1,6 +1,6 @@
 # SONIQ Progress
 
-Last updated: 2026-10-16
+Last updated: 2026-12-29
 
 ## Done
 
@@ -14,6 +14,11 @@ Last updated: 2026-10-16
 - [x] Desync & Stale Track Fix: immediate audio cutoff on song selection, instant UI & lock screen metadata update with new track, and 10s resolve timeout guard.
 - [x] Listening Stats & Insights UI: added dedicated widget on Profile screen displaying total listening hours/mins, total tracks played, top genres, and top artists.
 - [x] Groq AI Music Recommendation Engine: integrated Llama-3.3-70b-versatile for vibe/taste analysis, smart next-song autoplay decisions, and Settings config.
+- [x] Lyrics (v1.12.0): synced lyrics from LRCLIB in the player and the desktop panel, tap to seek, timing fix per song. Spec: docs/features/lyrics.md, ADR-015.
+- [x] Lyrics checked on the Android emulator with a real Hindi song; the desktop Lyrics tab still needs a look in the real app.
+- [x] Jam fix (v1.12.0): an unfinished join no longer ends the next Jam.
+- [x] YouTube fix (v1.11.2): sessions refused with 403 are replaced automatically.
+- [ ] Known: 4 old failing test files (MiniPlayer, jam/session, HomeScreen, SettingsScreen); no build flag to turn lyrics off for a Play Store build.
 
 ## In progress
 
